@@ -236,6 +236,16 @@ class RetrievalPipeline:
         return docs
 
     def _bm25_retrieve(self, query: str, top_k: int) -> List[Dict[str, Any]]:
+        """
+        Perform keyword-based retrieval using BM25 (Best Match 25).
+
+        BM25 excels at exact term matching, which complements the semantic
+        vector search. Scores are normalised to [0, 1] relative to the
+        top-ranked result so they can be blended with vector scores.
+
+        Returns an empty list if hybrid search is disabled or the index
+        has not been built yet.
+        """
         self._build_bm25_index()
         if not self._bm25_index or not self._bm25_ids:
             return []
@@ -264,7 +274,19 @@ class RetrievalPipeline:
         vector_docs: List[Dict],
         bm25_docs: List[Dict],
     ) -> List[Dict]:
-        """Reciprocal Rank Fusion + weighted score blending."""
+        """
+        Combine vector search results and BM25 results using Reciprocal Rank
+        Fusion (RRF) and weighted score blending.
+
+        RRF with constant k=60 is rank-position-based: a document ranked 1st
+        contributes 1/(60+1) regardless of its raw score, which makes the
+        fusion robust to score-scale differences between the two retrievers.
+
+        The final similarity_score is a linear combination:
+          score = HYBRID_VECTOR_WEIGHT * vector_score
+                + (1 - HYBRID_VECTOR_WEIGHT) * bm25_score
+                + 0.1 * rrf_score
+        """
         combined: Dict[str, Dict] = {}
         k = 60  # RRF constant
 
@@ -336,6 +358,19 @@ class RetrievalPipeline:
         return emb
 
     def _apply_mmr(self, query: str, docs: List[Dict], top_k: int) -> List[Dict]:
+        """
+        Apply Maximal Marginal Relevance (MMR) to balance relevance and diversity.
+
+        MMR iteratively selects the next document by maximising:
+          MMR = lambda * relevance(doc, query) - (1 - lambda) * max_similarity(doc, selected)
+
+        A higher MMR_LAMBDA (e.g. 0.9) strongly favours relevance, producing
+        answers with depth. A lower value (e.g. 0.5) favours diversity, which
+        is useful when the answer draws from multiple distinct topics.
+
+        Embeddings are cached per chunk ID to avoid redundant model calls
+        during the iterative selection loop.
+        """
         if len(docs) <= 1:
             return docs
 
@@ -367,6 +402,18 @@ class RetrievalPipeline:
         return selected
 
     def _remove_duplicates(self, docs: List[Dict]) -> List[Dict]:
+        """
+        Remove exact and near-duplicate chunks.
+
+        Two-pass approach:
+          1. MD5 fingerprint on normalised text catches byte-identical chunks.
+          2. Jaccard similarity (token-level set overlap) catches paraphrased
+             or slightly-different copies of the same content.
+
+        The Jaccard threshold is configurable via DUPLICATE_JACCARD_THRESHOLD
+        (default 0.85). Lower values are more aggressive; at 1.0 only exact
+        fingerprint matches are removed.
+        """
         seen_fps: set = set()
         unique = []
         for doc in docs:
@@ -560,7 +607,10 @@ class RetrievalPipeline:
         candidates = self._merge_related_chunks(candidates)
         candidates = candidates[:final_k]
 
-        # Assign final ranks and confidence scores before sorting logically
+        # Convert raw similarity scores to calibrated confidence values.
+        # For re-ranked docs, apply the logistic (sigmoid) function to map
+        # unbounded cross-encoder scores to (0, 1). For vector-only docs,
+        # scores are already in [0, 1] so clamp directly.
         import math
         for i, doc in enumerate(candidates):
             doc["rank"] = i + 1
@@ -574,7 +624,10 @@ class RetrievalPipeline:
                 confidence = min(1.0, max(0.0, score))
             doc["confidence_score"] = round(confidence, 4)
 
-        # Sort remaining chunks logically (by document filename, page, and chunk index) for LLM consumption
+        # Sort by document source, page, and chunk index so the LLM receives
+        # context in document-reading order. This improves answer coherence
+        # compared to relevance ordering, which can jump back and forth between
+        # pages and documents within the same context window.
         candidates.sort(key=lambda d: (
             d.get("metadata", {}).get("source_file", "unknown"),
             int(d.get("metadata", {}).get("page", 0) if str(d.get("metadata", {}).get("page")).isdigit() else 0),
