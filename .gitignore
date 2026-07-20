@@ -1,0 +1,54 @@
+# ─── Python ───────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[oc]
+*.pyo
+build/
+dist/
+wheels/
+*.egg-info
+.eggs/
+
+# ─── Virtual environments ─────────────────────────────────────────────────────
+.venv/
+venv/
+env/
+
+# ─── Environment / secrets ────────────────────────────────────────────────────
+.env
+.env.*
+!.env.example
+
+# ─── Database & vector store ──────────────────────────────────────────────────
+backend/ragsystem.db
+backend/ragsystem.db-shm
+backend/ragsystem.db-wal
+data/vector_store/
+
+# ─── Uploaded PDFs ────────────────────────────────────────────────────────────
+backend/uploads/
+*.pdf
+
+# ─── Logs ─────────────────────────────────────────────────────────────────────
+*.log
+logs/
+
+# ─── Test / debug output ──────────────────────────────────────────────────────
+query_debug_output.txt
+test_*.py
+test_llm.py
+
+# ─── Generated / temp files ───────────────────────────────────────────────────
+generate_setup_pdf.py
+setup_guide.html
+*.html
+
+# ─── OS generated ─────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ─── Editor ───────────────────────────────────────────────────────────────────
+.vscode/
+.idea/
+*.suo
+*.sw?
