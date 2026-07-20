@@ -96,7 +96,12 @@ CREATE INDEX IF NOT EXISTS idx_documents_upload ON documents(upload_timestamp DE
 # ─── Connection ──────────────────────────────────────────────────────────────
 
 def get_connection() -> sqlite3.Connection:
-    """Return a raw SQLite connection with row_factory set to Row."""
+    """Return a raw SQLite connection with row_factory set to Row.
+
+    WAL (Write-Ahead Logging) mode is enabled on every connection to allow
+    concurrent readers while a write is in progress, which prevents lock
+    contention between the FastAPI request handler and background tasks.
+    """
     conn = sqlite3.connect(config.DB_PATH, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
@@ -295,6 +300,14 @@ def update_chunk_content(
     content_length: int,
     token_count: int,
 ) -> bool:
+    """Update the text content and derived metrics for a single chunk.
+
+    Called after a user edits a chunk in the UI. The corresponding
+    ChromaDB embedding is updated separately by RAGService.update_chunk_content().
+
+    Returns:
+        True if the record was found and updated, False if not found.
+    """
     with db() as conn:
         result = conn.execute(
             """UPDATE chunks SET content=?, content_length=?, token_count=?
@@ -305,6 +318,14 @@ def update_chunk_content(
 
 
 def update_chunk_embedding_status(chunk_id: str, embedding_model: str) -> bool:
+    """Mark a chunk's embedding as up-to-date after re-embedding.
+
+    Called after the ChromaDB vector for this chunk has been regenerated
+    to keep the SQLite metadata in sync with the vector store.
+
+    Returns:
+        True if the record was found and updated, False if not found.
+    """
     with db() as conn:
         result = conn.execute(
             """UPDATE chunks SET embedding_status='embedded', embedding_model=?

@@ -63,8 +63,16 @@ NORMAL_TRIGGER_KEYWORDS = [
 
 # ─── Citations Formatter Helper ────────────────────────────────────────────────
 
+# DEPRECATED — This function is retained for reference but is NOT called anywhere
+# in the active codebase. Citation metadata is returned in the 'sources' key of
+# the API response and rendered by the UI's collapsible Sources panel. Baking
+# citations directly into the answer text was removed to keep the answer bubble
+# clean of internal metadata (chunk IDs, scores, page numbers).
 def append_citations_to_answer(answer: str, retrieved_docs: List[Dict[str, Any]]) -> str:
-    """Consistently appends uniform markdown citation sources at the bottom of the answer."""
+    """(Deprecated) Append citation text to the bottom of an answer string.
+
+    Do not call this function. Use the 'sources' key in the API response instead.
+    """
     if not retrieved_docs:
         return answer
     
@@ -711,7 +719,7 @@ class RAGService:
 
         from database import db
         with db() as conn:
-            # 1. Delete client record
+            # 1. Delete the SQLite chunk record
             conn.execute("DELETE FROM chunks WHERE id=?", (chunk_id,))
 
             # 2. Recalculate parent document stats
@@ -735,7 +743,14 @@ class RAGService:
         return True
 
     def update_chunk_content(self, chunk_id: str, new_content: str) -> Dict[str, Any]:
-        """Update chunk text in SQLite and re-embed in ChromaDB."""
+        """
+        Edit a chunk's text content and immediately regenerate its vector embedding.
+
+        The ChromaDB record is updated in-place (upsert semantics) so the chunk
+        retains its original ID and all downstream references remain valid.
+        Retrieval caches are invalidated to ensure the new embedding is used
+        on the next query.
+        """
         chunk = db_ops.get_chunk(chunk_id)
         if not chunk:
             raise ValueError(f"Chunk '{chunk_id}' not found.")
