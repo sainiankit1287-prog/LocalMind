@@ -1,93 +1,102 @@
-# 🛡️ PrivatePDF — Local AI PDF Assistant
+# LocalMind — Local RAG AI Assistant
 
-> **Chat with your confidential documents. 100% local. Zero cloud. Complete privacy.**
+> **Chat with your documents. Powered by local LLMs. Zero cloud. Complete privacy.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-purple.svg)](LICENSE)
 [![Python 3.13+](https://img.shields.io/badge/python-3.13+-blue.svg)](https://python.org)
-[![Node 20+](https://img.shields.io/badge/node-20+-green.svg)](https://nodejs.org)
-[![Ollama](https://img.shields.io/badge/powered%20by-Ollama-orange.svg)](https://ollama.com)
+[![Node.js 18+](https://img.shields.io/badge/node-18+-green.svg)](https://nodejs.org)
+[![Powered by Ollama](https://img.shields.io/badge/powered%20by-Ollama-orange.svg)](https://ollama.com)
 
 ---
 
-## Overview
+## Project Overview
 
-PrivatePDF is a **privacy-first local AI assistant** that lets you upload PDF documents, manage sessions and chunks, and have a conversation with them using a **locally running Ollama language model**.
+**LocalMind** is a fully local, privacy-first Retrieval-Augmented Generation (RAG) system that lets you have intelligent conversations with your PDF documents — entirely on your own machine.
 
-Everything runs on your own machine:
+Most AI assistants require sending your documents to remote cloud servers. LocalMind is built on the opposite principle: every component — from the language model to the vector database — runs on your hardware. Your data never leaves your computer.
 
-- ✅ Documents never leave your computer
-- ✅ AI model runs locally via Ollama
-- ✅ Embeddings created locally (SentenceTransformers)
-- ✅ Vectors stored locally (ChromaDB)
-- ✅ Conversation sessions and streaming chat
-- ✅ Document preview, rename, re-embed, and chunk management
-- ✅ Local analytics and model discovery
-- ✅ No OpenAI, no Gemini, no Anthropic
-- ✅ No internet required after installation
-- ✅ No user accounts, no login, no tracking
-- ✅ No external analytics or telemetry
+**Why RAG?** Large language models have a knowledge cutoff and no awareness of your private documents. RAG bridges this gap by searching your documents for relevant information first, then feeding that context to the LLM to generate an accurate, grounded answer — rather than hallucinating one.
 
-**Ideal for:** hospitals, law firms, HR departments, banks, government offices, schools, researchers, and anyone who handles confidential documents.
-
----
-
-## Screenshots
-
-> _Upload your PDF and start the app to see the live interface._
-
-| Landing Page | Chat Interface | Settings |
-|---|---|---|
-| `screenshot-landing.png` | `screenshot-chat.png` | `screenshot-settings.png` |
+LocalMind supports two modes:
+- **RAG Mode** — answers are grounded in your uploaded documents with source citations.
+- **Normal Mode** — a general-purpose AI conversation without document retrieval.
 
 ---
 
 ## Features
 
-### 🔒 Privacy & Security
-- All document processing happens on your machine
-- No cloud APIs, no third-party services
-- No user accounts or registration required
-- Suitable for HIPAA, GDPR, and internal secrecy requirements
-
-### 🤖 AI Chat
-- ChatGPT-style interface with message history
-- Streaming chat responses with session support
-- Normal chat mode for direct LLM conversations
-- Source attribution — see exactly which page the answer came from
-- Markdown rendering with syntax highlighting
-- Copy-to-clipboard on each answer
-
-### 📄 PDF Management
-- Single and multiple PDF upload
-- Drag-and-drop support
-- Progress bar during embedding
-- Document preview in the browser
-- Rename, re-embed, or delete individual documents
-- Delete individual documents or reset all
-
-### 🧩 Content Operations
-- Browse, filter, edit, re-embed, and delete individual chunks
-- View indexed documents and full metadata
-- Inspect local analytics for documents, sessions, messages, and storage
-- Discover installed Ollama models from the UI
-
-### ⚙️ Configurable
-- Choose your Ollama model (Gemma, LLaMA, Mistral, Qwen, etc.)
-- Adjust chunk size and retrieval count
-- Configurable via environment variables
+- **PDF Upload & Indexing** — Upload one or more PDFs; documents are chunked and embedded automatically.
+- **Semantic Document Search** — Retrieve the most relevant sections using dense vector search via ChromaDB.
+- **Hybrid Retrieval** — Combines semantic vector search with BM25 keyword search for higher retrieval accuracy.
+- **Neural Reranking** — A cross-encoder model rescores candidates before passing context to the LLM.
+- **Local LLM Generation** — Generates answers using any Ollama-compatible model (Gemma, LLaMA, Mistral, Qwen, etc.).
+- **Source Attribution** — Every RAG answer includes references to the source document and page number.
+- **Normal Chat Mode** — Use the assistant as a general AI chatbot when no document context is needed.
+- **Chat Session History** — Conversations are persisted locally and maintain multi-turn context.
+- **Document Management** — View, browse, and delete uploaded documents from the UI.
+- **Chunk Browser** — Inspect the indexed text chunks for any document.
+- **Responsive UI** — Clean React interface with streaming responses and markdown rendering.
+- **Fully Offline** — After dependencies are installed, no internet connection is required.
 
 ---
 
-## Privacy Statement
+## How It Works
 
-> **None of your documents are ever uploaded to a cloud server.**
+### Ingestion Pipeline (Upload Time)
 
-PrivatePDF uses:
-- **Ollama** — runs AI models locally on your CPU/GPU
-- **SentenceTransformers** (`all-MiniLM-L6-v2`) — creates embeddings locally
-- **ChromaDB** — stores vectors on your local disk
-- **FastAPI** — local HTTP server, no external connections
-- **React + Vite** — frontend runs in your browser, communicates only with localhost
+1. User uploads a PDF document through the UI.
+2. The backend extracts text from each page using PyPDF.
+3. Text is split into overlapping chunks using a semantic-boundary-aware splitter.
+4. Each chunk is converted into a 384-dimensional embedding vector using `all-MiniLM-L6-v2` running locally.
+5. Embeddings and chunk metadata are stored in **ChromaDB** (vector store) and **SQLite** (metadata).
+
+### Retrieval & Generation Pipeline (Query Time)
+
+6. User submits a question in the chat interface.
+7. The system performs **hybrid retrieval** — combining dense vector search and BM25 keyword search.
+8. A **cross-encoder reranker** rescores the candidate chunks for precise relevance filtering.
+9. The top-ranked chunks are assembled into a context window and combined with the user's question.
+10. The prompt is sent to the local **Ollama LLM**, which generates a grounded answer.
+11. The answer is streamed back token-by-token to the frontend with source citations.
+12. For non-document questions, the assistant responds directly as a general AI chatbot.
+
+### Workflow Diagram
+
+```mermaid
+flowchart TD
+    A([User Uploads PDF]) --> B[Extract Text per Page]
+    B --> C[Split into Chunks]
+    C --> D[Generate Embeddings\nall-MiniLM-L6-v2]
+    D --> E[(ChromaDB\nVector Store)]
+    D --> F[(SQLite\nMetadata DB)]
+
+    G([User Asks a Question]) --> H{RAG Mode?}
+
+    H -- Yes --> I[Hybrid Retrieval\nVector Search + BM25]
+    I --> J[Cross-Encoder Reranking]
+    J --> K[Assemble Context Window]
+    K --> L[Local Ollama LLM]
+    L --> M([Streamed Answer + Sources])
+
+    H -- No --> N[Direct LLM Prompt]
+    N --> L
+```
+
+---
+
+## Tech Stack
+
+| Category | Technology |
+|---|---|
+| **Frontend** | React, Vite, Framer Motion, Lucide Icons |
+| **Backend** | FastAPI, Python 3.13, Uvicorn |
+| **AI Model** | Ollama (Gemma, LLaMA, Mistral, Qwen — local) |
+| **Embeddings** | SentenceTransformers `all-MiniLM-L6-v2` (local) |
+| **Vector Database** | ChromaDB |
+| **Metadata Database** | SQLite |
+| **Retrieval Framework** | LangChain, BM25 (`rank-bm25`) |
+| **Reranker** | `cross-encoder/ms-marco-MiniLM-L-6-v2` |
+| **Document Processing** | PyPDF, PyMuPDF |
 
 ---
 
@@ -97,269 +106,172 @@ PrivatePDF uses:
 |---|---|---|
 | OS | Windows 10, Linux, macOS | Windows 11 / Ubuntu 22+ / macOS 13+ |
 | RAM | 8 GB | 16 GB |
-| CPU | Intel/AMD x64 | Modern multi-core |
-| GPU | Not required | Optional (speeds up LLM) |
+| CPU | Intel / AMD x64 | Modern multi-core |
+| GPU | Not required | Optional — speeds up LLM inference |
 | Python | 3.13+ | 3.13 |
 | Node.js | 18+ | 20+ |
-| Disk | 5 GB free | 20 GB (for multiple models) |
+| Disk | 5 GB free | 20 GB (for multiple LLM models) |
 
 ---
 
-## Installation Guide
+## Installation
 
-### Step 1: Clone the Repository
+### 1. Clone the Repository
 
 ```bash
-git clone https://github.com/yourusername/privatepdf.git
-cd privatepdf
+git clone https://github.com/sainiankit1287-prog/LocalMind.git
+cd LocalMind
 ```
 
-### Step 2: Install Ollama
+### 2. Install Ollama and Download a Model
 
-**Windows / macOS:**
-Download the installer from [https://ollama.com](https://ollama.com)
-
-**Linux:**
-```bash
-curl -fsSL https://ollama.com/install.sh | sh
-```
-
-### Step 3: Download an AI Model
+Download Ollama from [https://ollama.com](https://ollama.com), then pull a model:
 
 ```bash
-# Recommended — fast and good quality
+# Lightweight — recommended for 8 GB RAM
 ollama pull gemma:2b
 
-# Or other options
+# More capable — requires 16 GB RAM
 ollama pull llama3.2
-ollama pull qwen2.5
-ollama pull mistral
 
-# Verify your download
-ollama list
+# Balanced quality and speed
+ollama pull qwen2.5
 ```
 
-### Step 4: Set Up the Python Backend
+### 3. Set Up the Python Backend
 
 ```bash
-# Create a virtual environment (or use the existing .venv)
+# From the project root (ragsystem/)
 python -m venv .venv
 
-# Activate it
-# Windows:
-.venv\Scripts\activate
-# Linux/macOS:
+# Activate — Windows PowerShell
+.venv\Scripts\Activate.ps1
+
+# Activate — Linux / macOS
 source .venv/bin/activate
 
-# Install backend dependencies
-cd backend
-pip install -r requirements.txt
-cd ..
+# Install dependencies
+pip install -r backend/requirements.txt
 ```
 
-### Step 5: Configure Environment Variables
+> **Note:** `torch` is a large package (~2 GB). First install may take 5–10 minutes.
+
+### 4. Configure the Backend
 
 ```bash
-# Create backend/.env if you want to override defaults
-# OLLAMA_MODEL=gemma:2b
-# OLLAMA_BASE_URL=http://localhost:11434
-# CHUNK_SIZE=800
-# RETRIEVAL_TOP_K=10
+# Copy the example environment file
+copy backend\.env.example backend\.env   # Windows
+cp backend/.env.example backend/.env     # Linux / macOS
 ```
 
-### Step 6: Set Up the Frontend
+Open `backend/.env` and set your model name if different from the default:
+
+```env
+OLLAMA_MODEL=gemma:2b
+```
+
+### 5. Set Up the Frontend
 
 ```bash
 cd frontend
 npm install
 
-# Create frontend/.env if you want to override the backend URL
-# VITE_API_URL=http://localhost:8000
+# Copy environment file
+copy .env.example .env   # Windows
+cp .env.example .env     # Linux / macOS
 ```
 
 ---
 
-## Running the Application
+## Usage
 
-### 1. Start Ollama
+### Starting the Application
 
+Run each of the following in a **separate terminal**:
+
+**Terminal 1 — Ollama:**
 ```bash
-# In a terminal
 ollama serve
 ```
 
-### 2. Start the Backend
-
+**Terminal 2 — Backend** (from project root, with `.venv` active):
 ```bash
-# In one terminal from the project root, with .venv activated
-cd backend
-python app.py
-
-# Or with uvicorn directly
-uvicorn app:app --reload --port 8000
+python backend/app.py
 ```
 
-You should see:
-```
-INFO: RAG AI Assistant — Backend Starting
-INFO: Ollama model  : gemma:2b
-INFO: Embed model   : all-MiniLM-L6-v2
-INFO: ChromaDB path : ../data/vector_store
-INFO: Upload folder : ./uploads
-INFO: Database      : ./ragsystem.db
-INFO: RAG Service initialized successfully
-INFO: Application startup complete.
-Uvicorn running on http://0.0.0.0:8000
-```
-
-### 3. Start the Frontend
-
+**Terminal 3 — Frontend:**
 ```bash
-# In another terminal from the project root
 cd frontend
 npm run dev
 ```
 
-Visit **http://localhost:5173** in your browser.
+Open **[http://localhost:5173](http://localhost:5173)** in your browser.
 
----
+> **Windows PowerShell note:** If `npm run dev` is blocked by execution policy, use:
+> `node_modules\.bin\vite.cmd` instead, or run
+> `Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser` once.
 
-## How RAG Works
+### Using the Application
 
-```
-📄 Upload PDF
-     ↓
-📝 Extract Text (PyPDFLoader — page by page)
-     ↓
-✂️  Split into Chunks (800 chars, 150 overlap)
-     ↓
-🧮 Generate Embeddings (all-MiniLM-L6-v2 — local model)
-     ↓
-💾 Store in ChromaDB (persistent local vector database)
-     ↓
-🗄️  Store Metadata in SQLite (documents, chunks, sessions)
-     ↓
-❓ User Asks a Question
-     ↓
-🧠 Include Session History (if available)
-     ↓
-🔍 Hybrid Retrieval + Re-ranking (vector + BM25)
-     ↓
-📑 Retrieve Top-K Relevant Chunks (final context window)
-     ↓
-🤖 Send Context + Question to Ollama (local LLM)
-     ↓
-💬 Generate Answer (grounded in your documents)
-     ↓
-✨ Return Answer + Source Citations
-```
+1. **Upload a PDF** — Click the upload button on the Chat page or visit the Documents page.
+2. **Wait for indexing** — A confirmation message appears when the document is ready.
+3. **Select RAG mode** — Use the mode selector to choose **RAG**, **Normal**, or **Auto**.
+4. **Ask a question** — Type your question and press Enter. In RAG mode, the assistant searches your documents first.
+5. **View sources** — Click the sources panel below any RAG answer to see which pages were referenced.
+6. **Switch modes** — Switch to Normal mode for general AI conversations unrelated to your documents.
 
 ---
 
 ## Project Structure
 
 ```
-ragsystem/
-├── backend/                    ← FastAPI backend
-│   ├── app.py                  ← Application entry point
-│   ├── config.py               ← All configuration settings
-│   ├── database.py             ← SQLite persistence layer
-│   ├── rag.py                  ← Core RAG logic (from notebooks)
-│   ├── models/
-│   │   └── schemas.py          ← Pydantic request/response models
-│   ├── routes/
-│   │   ├── health.py           ← GET /health
-│   │   ├── upload.py           ← POST /upload
-│   │   ├── chat.py             ← POST /chat
-│   │   ├── documents.py        ← Document preview, rename, re-embed, reset
-│   │   ├── sessions.py         ← Chat session management
-│   │   ├── chunks.py           ← Chunk browsing and editing
-│   │   ├── models.py           ← GET /models
-│   │   └── analytics.py        ← GET /analytics
-│   ├── services/
-│   │   ├── rag_service.py      ← Business logic singleton
-│   │   ├── retrieval_pipeline.py ← Hybrid retrieval and re-ranking
-│   │   └── document_service.py ← File system operations
-│   ├── uploads/                ← Uploaded PDFs (created at runtime)
+LocalMind/
+├── backend/            # FastAPI backend
+│   ├── app.py          # Application entry point
+│   ├── config.py       # Configuration and environment variables
+│   ├── rag.py          # Document ingestion and embedding logic
+│   ├── database.py     # SQLite persistence layer
+│   ├── models/         # Pydantic schemas
+│   ├── routes/         # API route handlers
+│   ├── services/       # Business logic (RAG service, retrieval pipeline)
 │   ├── requirements.txt
-│   └── .env                    ← Optional local overrides
+│   └── .env.example
 │
-├── frontend/                   ← React + Vite + Tailwind CSS
+├── frontend/           # React + Vite frontend
 │   ├── src/
-│   │   ├── pages/
-│   │   │   ├── LandingPage.jsx ← Hero, features, privacy sections
-│   │   │   ├── ChatPage.jsx    ← Streaming chat with sessions and modes
-│   │   │   ├── DocumentsPage.jsx ← Document management dashboard
-│   │   │   ├── ChunksPage.jsx  ← Chunk browser/editor
-│   │   │   ├── AnalyticsPage.jsx ← Usage and storage metrics
-│   │   │   ├── SettingsPage.jsx← Model, RAG, and database settings
-│   │   │   └── DocsPage.jsx    ← Inline documentation
-│   │   ├── components/
-│   │   │   ├── Navbar.jsx      ← Navigation bar
-│   │   │   ├── Sidebar.jsx     ← Chat sidebar
-│   │   │   ├── ChatMessage.jsx ← User/AI message renderer
-│   │   │   ├── UploadArea.jsx  ← Drag-and-drop uploader
-│   │   │   ├── TypingIndicator.jsx
-│   │   │   └── StatusBadge.jsx
-│   │   ├── hooks/
-│   │   │   ├── useChat.js
-│   │   │   ├── useUpload.js
-│   │   │   └── useHealth.js
-│   │   ├── services/
-│   │   │   └── api.js          ← Axios API calls
-│   │   └── context/
-│   │       └── AppContext.jsx  ← Theme, model, global state
-│   └── .env                    ← Optional local overrides
+│   │   ├── pages/      # Chat, Documents, Chunks, Settings, Analytics
+│   │   ├── components/ # Reusable UI components
+│   │   ├── hooks/      # Custom React hooks
+│   │   ├── services/   # API client
+│   │   └── context/    # Global state
+│   └── .env.example
 │
 ├── data/
-│   ├── text_files/             ← Sample text files
-│   └── vector_store/           ← ChromaDB storage (auto-created)
+│   └── vector_store/   # ChromaDB storage (auto-created at runtime)
 │
-└── notebook/                   ← Original Jupyter notebooks
-    ├── document.ipynb          ← Document loading experiments
-    └── pdf_loader.ipynb        ← Full RAG pipeline notebook
+└── notebook/           # Jupyter notebooks (development reference)
 ```
 
 ---
 
-## Environment Variables
+## Configuration
 
 ### Backend (`backend/.env`)
 
 | Variable | Default | Description |
 |---|---|---|
-| `OLLAMA_MODEL` | `gemma:2b` | Ollama model for answer generation |
+| `OLLAMA_MODEL` | `gemma:2b` | Local LLM model name |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama server URL |
-| `OLLAMA_NUM_CTX` | `8192` | Ollama context window size |
+| `OLLAMA_NUM_CTX` | `8192` | Model context window size |
 | `EMBEDDING_MODEL` | `all-MiniLM-L6-v2` | Local embedding model |
-| `CHROMA_COLLECTION` | `pdf_documents` | ChromaDB collection name |
-| `CHROMA_PATH` | `../data/vector_store` | ChromaDB storage path |
-| `DB_PATH` | `./ragsystem.db` | SQLite database file path |
-| `UPLOAD_FOLDER` | `./uploads` | Where uploaded PDFs are saved |
-| `RETRIEVAL_TOP_K` | `10` | Document chunks retrieved per query |
-| `RETRIEVAL_FINAL_K` | `8` | Final number of chunks passed to the LLM |
-| `RETRIEVAL_CANDIDATE_K` | `40` | Candidate chunks before re-ranking |
 | `CHUNK_SIZE` | `800` | Text chunk size in characters |
 | `CHUNK_OVERLAP` | `150` | Overlap between consecutive chunks |
-| `SIMILARITY_THRESHOLD` | `0.20` | Minimum similarity after re-ranking |
-| `DUPLICATE_JACCARD_THRESHOLD` | `0.85` | Duplicate chunk filter threshold |
-| `HYBRID_VECTOR_WEIGHT` | `0.7` | Weight for vector search vs BM25 |
-| `MMR_LAMBDA` | `0.7` | Relevance vs diversity balance |
-| `MAX_CONTEXT_CHARS` | `16000` | Maximum prompt context budget |
-| `ENABLE_HYBRID` | `true` | Enable hybrid retrieval |
-| `ENABLE_RERANK` | `true` | Enable cross-encoder re-ranking |
-| `RERANK_MODEL` | `cross-encoder/ms-marco-MiniLM-L-6-v2` | Re-ranking model |
-| `RETRIEVAL_CACHE_TTL` | `300` | Retrieval cache TTL in seconds |
-| `BM25_CACHE_TTL` | `600` | BM25 cache TTL in seconds |
+| `RETRIEVAL_TOP_K` | `10` | Chunks retrieved per query |
 | `TEMPERATURE` | `0.1` | LLM sampling temperature |
-| `TOP_P` | `0.9` | Nucleus sampling value |
-| `MAX_TOKENS` | `2048` | Max generated tokens |
-| `REPEAT_PENALTY` | `1.3` | Penalize repeated tokens |
-| `REPEAT_LAST_N` | `64` | Repetition window size |
-| `CONTEXT_WINDOW_MESSAGES` | `8` | Recent chat messages kept in context |
+| `MAX_TOKENS` | `2048` | Maximum generated tokens |
 | `HOST` | `0.0.0.0` | Backend bind host |
 | `PORT` | `8000` | Backend port |
-| `CORS_ORIGINS` | `http://localhost:5173,http://localhost:3000` | Frontend URL(s) for CORS |
+| `CORS_ORIGINS` | `http://localhost:5173` | Allowed frontend origin(s) |
 
 ### Frontend (`frontend/.env`)
 
@@ -371,168 +283,74 @@ ragsystem/
 
 ## API Documentation
 
-The full interactive API documentation is available at:
+Interactive API documentation is available when the backend is running:
+
 - **Swagger UI:** http://localhost:8000/docs
 - **ReDoc:** http://localhost:8000/redoc
 
-### Endpoints
+---
 
-| Method | Path | Description |
-|---|---|---|
-| `GET` | `/health` | System health check |
-| `POST` | `/upload` | Upload and index a PDF |
-| `POST` | `/chat` | Ask a RAG question |
-| `POST` | `/chat/stream` | Streaming chat with sessions |
-| `POST` | `/chat/normal` | Direct LLM chat without retrieval |
-| `GET` | `/documents` | List indexed documents |
-| `GET` | `/documents/detail` | Full document metadata |
-| `GET` | `/documents/{filename}/detail` | Single document metadata |
-| `GET` | `/documents/{filename}/preview` | Inline PDF preview |
-| `POST` | `/documents/{filename}/reembed` | Re-embed a document |
-| `PATCH` | `/documents/{filename}/rename` | Rename a document |
-| `DELETE` | `/document/{filename}` | Delete a specific document |
-| `DELETE` | `/reset` | Clear all documents |
-| `GET` | `/sessions` | List chat sessions |
-| `POST` | `/sessions` | Create a chat session |
-| `GET` | `/sessions/{id}` | Get a session with messages |
-| `PATCH` | `/sessions/{id}` | Update session metadata |
-| `DELETE` | `/sessions/{id}` | Delete a session |
-| `GET` | `/chunks` | Browse indexed chunks |
-| `GET` | `/chunks/{id}` | Get chunk details |
-| `PUT` | `/chunks/{id}` | Edit and re-embed a chunk |
-| `DELETE` | `/chunks/{id}` | Delete a chunk |
-| `POST` | `/chunks/{id}/reembed` | Re-embed a single chunk |
-| `POST` | `/chunks/reembed` | Re-embed multiple chunks |
-| `GET` | `/models` | List installed Ollama models |
-| `GET` | `/analytics` | Local usage analytics |
+## Privacy
+
+LocalMind is built privacy-first:
+
+- **No cloud dependencies** — the LLM, embeddings, and vector database all run locally on your hardware.
+- **No accounts or tracking** — there is no login, telemetry, analytics calls, or personal data collection.
+- **No external API calls** — after installation, the application operates entirely offline.
+- **Documents stay local** — uploaded PDFs are stored only on your own disk under `backend/uploads/`.
+- **Suitable for sensitive environments** — designed for use cases where documents cannot leave a controlled system (legal, medical, finance, research, government).
 
 ---
 
 ## Troubleshooting
 
-### "Ollama not running" error
+**Ollama not running:**
 ```bash
-ollama serve  # Start Ollama in a terminal
+ollama serve
 ```
 
-### "Model not found" error
+**Model not found:**
 ```bash
-ollama pull gemma:2b  # Download the model first
+ollama pull gemma:2b
 ```
 
-### Empty or irrelevant answers
-- Ensure you've uploaded a PDF first
-- Try asking questions more closely related to the document content
-- Try increasing `RETRIEVAL_TOP_K` in `.env`
-
-### Port already in use
+**Port 8000 already in use (Windows):**
 ```bash
-# Windows: Find the process
 netstat -ano | findstr :8000
-# Kill it
 taskkill /PID <PID> /F
 ```
 
-### CORS errors in browser
-- Make sure `CORS_ORIGINS` in `backend/.env` matches your frontend URL
-- Default: `http://localhost:5173,http://localhost:3000`
+**PowerShell script execution blocked:**
+```bash
+Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
+```
 
-### PDF upload takes very long
-- This is normal for large PDFs — embedding takes 1–5 seconds per page
-- A 200-page PDF may take 2–10 minutes on first upload
-
-### Empty or low-quality retrieval results
-- Increase `RETRIEVAL_TOP_K` or `RETRIEVAL_FINAL_K`
-- Try a smaller `CHUNK_SIZE` if the document is dense
-- Make sure the document has been fully indexed before asking follow-up questions
-
-### Permission denied errors
-- Run the terminal as Administrator (Windows)
-- Check file permissions on `uploads/` and `data/vector_store/`
+**First response is slow:** The embedding model (~90 MB) downloads automatically on first use. The LLM also loads into RAM on first inference. Subsequent queries are significantly faster.
 
 ---
 
-## FAQ
+## Roadmap
 
-**Q: Can I use this completely offline?**  
-A: Yes! After installation, no internet is required. Everything runs locally.
+Planned improvements for future releases:
 
-**Q: Is my data ever uploaded anywhere?**  
-A: No. All processing happens on your machine. Nothing is sent to any external server.
-
-**Q: Can hospitals/law firms/banks use this?**  
-A: Yes, this is designed for organizations with strict data privacy requirements.
-
-**Q: Can I upload multiple PDFs?**  
-A: Yes. Upload multiple PDFs and they're all searchable together.
-
-**Q: Can I edit or re-embed a chunk without re-uploading the whole PDF?**  
-A: Yes. Use the Chunks page to edit, re-embed, or delete individual chunks.
-
-**Q: Can I see usage stats?**  
-A: Yes. The Analytics page shows documents, chunks, sessions, messages, and storage totals locally.
-
-**Q: Can I change the AI model?**  
-A: Yes. Change `OLLAMA_MODEL` in `backend/.env` or use the Settings page in the UI.
-
-**Q: Can I use a GPU?**  
-A: Yes. Ollama automatically uses your GPU if available, which dramatically speeds up inference.
-
-**Q: Will this work on Linux?**  
-A: Yes. Tested on Ubuntu 22.04+.
-
-**Q: What file formats are supported?**  
-A: Currently PDF only. DOCX, TXT, Excel, and images are planned.
-
----
-
-## Future Improvements
-
-- **DOCX support** — Word document ingestion
-- **OCR** — Scanned document support via Tesseract
-- **Voice Input** — Speech-to-text for queries
-- **Multi-user** — Role-based access control
-- **Docker** — One-command deployment
-- **Admin Dashboard** — Usage statistics and management
-
----
-
-## Changelog
-
-## v2.0.0 (Latest)
-
-### Added
-- Session-aware streaming chat with `/chat/stream`
-- Direct LLM chat with `/chat/normal`
-- Document preview, rename, and re-embed actions
-- Chunk browsing, editing, filtering, and re-embedding
-- Analytics dashboard and installed-model discovery
-
-### Changed
-- Updated the retrieval pipeline to use hybrid search and re-ranking
-- Reduced chunk size and overlap for finer-grained retrieval
-- Added SQLite persistence for documents, chunks, sessions, and messages
-- Expanded backend and frontend configuration options
-
-### Fixed
-- Clarified local-only privacy wording
-- Removed outdated setup references to missing `.env.example` files
-- Aligned installation and API documentation with the current codebase
+- **DOCX and TXT support** — ingest Word documents and plain text files
+- **OCR support** — process scanned PDFs using Tesseract
+- **Docker deployment** — single-command setup with Docker Compose
+- **Multi-user support** — role-based access for team deployments
+- **GPU acceleration guidance** — documented setup for CUDA/Metal
 
 ---
 
 ## Contributing
 
-Contributions are welcome!
+Contributions are welcome. Please follow this workflow:
 
-1. Fork the repository
-2. Create a feature branch: `git checkout -b feature/my-feature`
-3. Make your changes and add tests if applicable
-4. Commit: `git commit -m 'Add my feature'`
-5. Push: `git push origin feature/my-feature`
-6. Open a Pull Request
+1. Fork the repository.
+2. Create a feature branch: `git checkout -b feature/your-feature-name`
+3. Make your changes with clear, focused commits.
+4. Open a Pull Request with a description of what was changed and why.
 
-Please follow the existing code style and keep components modular and well-documented.
+Please keep components modular, avoid breaking existing functionality, and match the existing code style.
 
 ---
 
@@ -544,15 +362,14 @@ MIT License — see [LICENSE](LICENSE) for details.
 
 ## Acknowledgements
 
-Built with:
 - [Ollama](https://ollama.com) — local LLM serving
-- [LangChain](https://langchain.com) — RAG framework
-- [ChromaDB](https://trychroma.com) — vector database
-- [SentenceTransformers](https://sbert.net) — local embeddings
-- [FastAPI](https://fastapi.tiangolo.com) — Python API framework
-- [React](https://react.dev) + [Vite](https://vitejs.dev) — frontend
-- [Framer Motion](https://framer.com/motion) — animations
+- [LangChain](https://www.langchain.com) — RAG orchestration framework
+- [ChromaDB](https://www.trychroma.com) — local vector database
+- [SentenceTransformers](https://sbert.net) — local embedding models
+- [FastAPI](https://fastapi.tiangolo.com) — Python web framework
+- [React](https://react.dev) + [Vite](https://vitejs.dev) — frontend tooling
+- [Framer Motion](https://www.framer.com/motion) — UI animations
 
 ---
 
-*Made with ❤️ for privacy. Your documents belong to you.*
+*Your documents belong to you.*
