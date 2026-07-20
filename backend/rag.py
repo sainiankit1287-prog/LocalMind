@@ -1,20 +1,17 @@
 """
 rag.py
 ------
-Core RAG logic extracted from the notebook (notebook/pdf_loader.ipynb).
+Core document ingestion and base retrieval layer.
 
-DO NOT modify the logic here — these functions are the existing implementation.
-The FastAPI routes simply call these functions.
+Responsible for:
+  - Loading PDF files page-by-page via PyPDFLoader
+  - Splitting pages into optimized text chunks
+  - Generating local sentence embeddings (all-MiniLM-L6-v2)
+  - Persisting embeddings in a ChromaDB vector store
+  - Simple semantic search via RAGRetriever
 
-Functions:
-    load_pdf(filepath)          — Load a single PDF → list of Documents
-    split_documents(docs)       — Split Documents into chunks
-    ask_question(...)           — Retrieve + generate answer with Ollama
-
-Classes (reused from notebook):
-    EmbeddingManager            — Generates sentence embeddings (all-MiniLM-L6-v2)
-    VectorStore                 — ChromaDB persistent store wrapper
-    RAGRetriever               — Semantic similarity search
+The higher-level RAGService (services/rag_service.py) orchestrates this
+module alongside the advanced retrieval pipeline and LLM generation.
 """
 
 import os
@@ -220,8 +217,11 @@ class VectorStore:
             doc_id = f"doc_{uuid.uuid4().hex[:8]}_{i}"
             ids.append(doc_id)
 
-            meta = {k: str(v) if not isinstance(v, (str, int, float, bool)) else v
-                    for k, v in doc.metadata.items()}
+        # Sanitize metadata values: ChromaDB requires scalar types (str, int, float, bool).
+        # Any other type (e.g. list, NoneType) is coerced to a string to prevent
+        # a ChromaDB InvalidMetadataValueError at insertion time.
+        meta = {k: str(v) if not isinstance(v, (str, int, float, bool)) else v
+                for k, v in doc.metadata.items()}
             meta["doc_index"] = i
             meta["content_length"] = len(doc.page_content)
             metadatas.append(meta)
@@ -381,6 +381,9 @@ class RAGRetriever:
 
 
 # ─── Answer Generation ────────────────────────────────────────────────────────
+# NOTE: ask_question() is the original notebook-style generation function used
+# by the legacy RAGRetriever path. The primary generation path for streaming
+# and session-aware responses is RAGService.stream_answer() in rag_service.py.
 
 def ask_question(
     query: str,
@@ -459,6 +462,8 @@ Please provide a helpful answer based on the context above."""
 
     except Exception as e:
         logger.error(f"Ollama error: {e}")
+        # Provide actionable error messages for the two most common failure modes
+        # so that end users can self-resolve without reading logs.
         if "connection refused" in str(e).lower() or "connect" in str(e).lower():
             raise ConnectionError(
                 f"Cannot connect to Ollama at {config.OLLAMA_BASE_URL}. "
