@@ -19,7 +19,7 @@ ChatMode = Literal["normal", "rag", "auto"]
 class ChatRequest(BaseModel):
     """Request body for the /chat endpoint (backward-compatible)."""
     question: str = Field(..., min_length=1, description="The question to ask about your documents")
-    top_k: int = Field(default=8, ge=1, le=30, description="Number of document chunks to retrieve")
+    top_k: int = Field(default=10, ge=1, le=30, description="Number of document chunks to retrieve")
     model: Optional[str] = Field(default=None, description="Override Ollama model for this request")
     session_id: Optional[str] = Field(default=None, description="Session ID for conversation memory")
 
@@ -30,7 +30,7 @@ class StreamChatRequest(BaseModel):
     session_id: Optional[str] = Field(default=None, description="Session ID; creates one if absent")
     mode: ChatMode = Field(default="auto", description="normal | rag | auto")
     model: Optional[str] = None
-    top_k: int = Field(default=8, ge=1, le=30)
+    top_k: int = Field(default=10, ge=1, le=30)
 
 
 class CreateSessionRequest(BaseModel):
@@ -62,6 +62,10 @@ class SourceDocument(BaseModel):
     rank: int
     chunk_id: Optional[str] = None
     chunk_index: Optional[int] = None
+    section_number: Optional[str] = None
+    section_heading: Optional[str] = None
+    source_location: Optional[str] = None
+    merged_chunk_ids: List[str] = Field(default_factory=list)
     is_merged: bool = False
 
 

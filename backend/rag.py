@@ -17,6 +17,7 @@ module alongside the advanced retrieval pipeline and LLM generation.
 import os
 import uuid
 import logging
+import re
 from pathlib import Path
 from typing import List, Dict, Any
 
@@ -31,6 +32,65 @@ from langchain_core.messages import HumanMessage, SystemMessage
 import config
 
 logger = logging.getLogger(__name__)
+
+
+def _clean_extracted_text(text: str) -> str:
+    """Normalize PDF extraction artifacts without removing document structure."""
+    text = text.replace("\x00", "").replace("\r\n", "\n").replace("\r", "\n")
+    # Remove trailing whitespace while retaining bullets, headings, and table rows.
+    lines = [line.rstrip() for line in text.split("\n")]
+    cleaned = "\n".join(lines)
+    return re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+
+
+def _section_metadata(text: str, current: Dict[str, str] | None = None) -> Dict[str, str]:
+    """Find the first useful section heading in a page's extracted text."""
+    metadata = dict(current or {})
+    for raw_line in text.splitlines():
+        line = raw_line.strip().strip("# ")
+        if not line or len(line) > 140:
+            continue
+        numbered = re.match(r"^(\d+(?:\.\d+)*)(?:[.)])?\s+(.+)$", line)
+        if numbered:
+            number, heading = numbered.groups()
+            metadata.update({
+                "section_number": number,
+                "section_heading": heading.strip().rstrip(":"),
+                "section_group": number.split(".")[0],
+            })
+            return metadata
+        if raw_line.lstrip().startswith("#"):
+            metadata.update({
+                "section_heading": line.rstrip(":"),
+                "section_group": metadata.get("section_group", ""),
+            })
+            return metadata
+    return metadata
+
+
+def _section_blocks(document: Any) -> List[Any]:
+    """Split a page into numbered/Markdown sections before character chunking."""
+    text = document.page_content
+    heading_pattern = re.compile(
+        r"(?m)^(?=\s*(?:\d+(?:\.\d+)*(?:[.)])?\s+.+|#{1,6}\s+.+)\s*$)"
+    )
+    starts = [match.start() for match in heading_pattern.finditer(text)]
+    if len(starts) <= 1:
+        return [document]
+
+    blocks: List[Any] = []
+    boundaries = starts + [len(text)]
+    preamble = text[: starts[0]].strip()
+    if preamble:
+        blocks.append(document.__class__(page_content=preamble, metadata=dict(document.metadata)))
+    for start, end in zip(boundaries[:-1], boundaries[1:]):
+        block = text[start:end].strip()
+        if not block:
+            continue
+        metadata = dict(document.metadata)
+        metadata.update(_section_metadata(block, metadata))
+        blocks.append(document.__class__(page_content=block, metadata=metadata))
+    return blocks or [document]
 
 
 # ─── Document Loading ─────────────────────────────────────────────────────────
@@ -55,10 +115,17 @@ def load_pdf(filepath: str) -> List[Any]:
         loader = PyPDFLoader(str(pdf_path))
         documents = loader.load()
 
-        # Enrich metadata (matches notebook pattern)
-        for doc in documents:
+        # Enrich metadata and carry the active section across page boundaries.
+        active_section: Dict[str, str] = {}
+        for page_index, doc in enumerate(documents):
+            doc.page_content = _clean_extracted_text(doc.page_content)
+            page_section = _section_metadata(doc.page_content, active_section)
+            active_section = page_section
             doc.metadata["source_file"] = pdf_path.name
             doc.metadata["file_type"] = "pdf"
+            doc.metadata["document_name"] = pdf_path.name
+            doc.metadata["source_location"] = f"{pdf_path.name}#page={page_index + 1}"
+            doc.metadata.update(page_section)
 
         logger.info(f"Loaded {len(documents)} pages from {pdf_path.name}")
         return documents
@@ -92,9 +159,31 @@ def split_documents(
         length_function=len,
         # Prefer semantic boundaries: paragraphs > sentences > words > chars
         # This keeps table rows, list items, and sentences intact
-        separators=["\n\n\n", "\n\n", ".\n", "!\n", "?\n", "\n", ". ", "! ", "? ", " ", ""],
+        separators=["\n\n", "\n", ". ", "! ", "? ", "; ", " ", ""],
     )
-    chunks = text_splitter.split_documents(documents)
+    section_documents = [
+        section_doc
+        for document in documents
+        for section_doc in _section_blocks(document)
+    ]
+    chunks = text_splitter.split_documents(section_documents)
+    for chunk_index, chunk in enumerate(chunks):
+        metadata = chunk.metadata
+        metadata["chunk_index"] = chunk_index
+        metadata["doc_index"] = chunk_index
+        section = metadata.get("section_heading")
+        if section and section.lower() not in chunk.page_content[: len(section) + 20].lower():
+            # Put the section label into the embedding text so a query naming a
+            # section can also retrieve its detailed example paragraphs.
+            prefix = metadata.get("section_number", "")
+            label = f"{prefix} {section}".strip()
+            chunk.page_content = f"{label}\n{chunk.page_content}"
+        source = metadata.get("source_file", "unknown")
+        page = metadata.get("page", 0)
+        metadata["source_location"] = (
+            f"{source}#page={int(page) + 1 if str(page).isdigit() else page}"
+            f"#chunk={chunk_index}"
+        )
     logger.info(f"Split {len(documents)} pages into {len(chunks)} chunks")
     return chunks
 
@@ -217,11 +306,11 @@ class VectorStore:
             doc_id = f"doc_{uuid.uuid4().hex[:8]}_{i}"
             ids.append(doc_id)
 
-        # Sanitize metadata values: ChromaDB requires scalar types (str, int, float, bool).
-        # Any other type (e.g. list, NoneType) is coerced to a string to prevent
-        # a ChromaDB InvalidMetadataValueError at insertion time.
-        meta = {k: str(v) if not isinstance(v, (str, int, float, bool)) else v
-                for k, v in doc.metadata.items()}
+            # Sanitize metadata values: ChromaDB requires scalar types (str, int, float, bool).
+            # Any other type (e.g. list, NoneType) is coerced to a string to prevent
+            # a ChromaDB InvalidMetadataValueError at insertion time.
+            meta = {k: str(v) if not isinstance(v, (str, int, float, bool)) else v
+                    for k, v in doc.metadata.items()}
             meta["doc_index"] = i
             meta["content_length"] = len(doc.page_content)
             metadatas.append(meta)

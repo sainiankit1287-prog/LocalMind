@@ -46,19 +46,21 @@ LocalMind supports two modes:
 
 1. User uploads a PDF document through the UI.
 2. The backend extracts text from each page using PyPDF.
-3. Text is split into overlapping chunks using a semantic-boundary-aware splitter.
-4. Each chunk is converted into a 384-dimensional embedding vector using `all-MiniLM-L6-v2` running locally.
-5. Embeddings and chunk metadata are stored in **ChromaDB** (vector store) and **SQLite** (metadata).
+3. Extracted text is cleaned without removing headings, bullets, tables, or paragraph relationships. Numbered and Markdown headings are carried across page boundaries.
+4. Text is split into 1,200-character chunks with 240-character overlap, preferring paragraph, line, sentence, and word boundaries. Each chunk retains document, page, section, chunk, and source-location metadata.
+5. Each chunk is converted into a 384-dimensional embedding vector using `all-MiniLM-L6-v2` running locally.
+6. Embeddings and chunk metadata are stored in **ChromaDB** (vector store) and **SQLite** (metadata).
 
 ### Retrieval & Generation Pipeline (Query Time)
 
-6. User submits a question in the chat interface.
-7. The system performs **hybrid retrieval** — combining dense vector search and BM25 keyword search.
-8. A **cross-encoder reranker** rescores the candidate chunks for precise relevance filtering.
-9. The top-ranked chunks are assembled into a context window and combined with the user's question.
-10. The prompt is sent to the local **Ollama LLM**, which generates a grounded answer.
-11. The answer is streamed back token-by-token to the frontend with source citations.
-12. For non-document questions, the assistant responds directly as a general AI chatbot.
+1. User submits a question in the chat interface.
+2. The system performs **hybrid retrieval** — combining dense vector search and BM25 keyword search over up to 50 candidates.
+3. When numbered sections are present, sibling chunks in the same section group are added. This prevents an introductory subsection from hiding its related practical example.
+4. A **cross-encoder reranker** rescores candidates; related sections are not discarded solely because their raw score is lower.
+5. The top 10 complete chunks are assembled in document order. Chunks are never silently cut in half; omitted chunks are logged with their IDs if the context budget is exceeded.
+6. The prompt is sent to the local **Ollama LLM**, which generates a grounded answer.
+7. The answer is streamed back token-by-token to the frontend with source, page, section, and chunk citations.
+8. For non-document questions, the assistant responds directly as a general AI chatbot.
 
 ### Workflow Diagram
 
@@ -264,11 +266,14 @@ LocalMind/
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama server URL |
 | `OLLAMA_NUM_CTX` | `8192` | Model context window size |
 | `EMBEDDING_MODEL` | `all-MiniLM-L6-v2` | Local embedding model |
-| `CHUNK_SIZE` | `800` | Text chunk size in characters |
-| `CHUNK_OVERLAP` | `150` | Overlap between consecutive chunks |
-| `RETRIEVAL_TOP_K` | `10` | Chunks retrieved per query |
+| `CHUNK_SIZE` | `1200` | Text chunk size in characters |
+| `CHUNK_OVERLAP` | `240` | Overlap between consecutive chunks |
+| `RETRIEVAL_FINAL_K` | `10` | Complete chunks passed to the LLM |
+| `RETRIEVAL_CANDIDATE_K` | `50` | Hybrid candidates considered before reranking |
+| `MAX_CONTEXT_CHARS` | `24000` | Maximum complete-context budget |
+| `DEBUG_RAG` | `false` | Log rewritten queries, chunk metadata, and final context |
 | `TEMPERATURE` | `0.1` | LLM sampling temperature |
-| `MAX_TOKENS` | `2048` | Maximum generated tokens |
+| `MAX_TOKENS` | `3072` | Maximum generated tokens |
 | `HOST` | `0.0.0.0` | Backend bind host |
 | `PORT` | `8000` | Backend port |
 | `CORS_ORIGINS` | `http://localhost:5173` | Allowed frontend origin(s) |
@@ -287,6 +292,16 @@ Interactive API documentation is available when the backend is running:
 
 - **Swagger UI:** http://localhost:8000/docs
 - **ReDoc:** http://localhost:8000/redoc
+
+## RAG completeness and troubleshooting
+
+The previous pipeline could retrieve the definition of a topic while missing a related example: chunks had no section identity, only the highest-scoring candidates survived reranking, and context assembly could partially truncate the last chunk. The current pipeline addresses those information-loss points before changing answer wording.
+
+After changing chunk settings or section metadata, delete and re-upload existing documents so their ChromaDB records are rebuilt. Existing vectors do not automatically gain the new metadata.
+
+For development diagnostics, set `DEBUG_RAG=true` in `backend/.env`. Logs include the original and rewritten query, retrieved chunk IDs and scores, source/page/section metadata, and the exact context sent to Ollama. The `/chat` response and streaming `sources` event also expose source location, section heading, and chunk IDs.
+
+For a completeness check, upload a document containing multiple numbered subsections, ask a broad question such as `Explain Stream Processing Frameworks`, and confirm the logs/sources contain both the explanatory subsection and its related implementation/example subsection before evaluating the generated answer.
 
 ---
 

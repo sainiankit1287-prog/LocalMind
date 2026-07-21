@@ -332,6 +332,59 @@ class RetrievalPipeline:
 
         return sorted(combined.values(), key=lambda d: d["similarity_score"], reverse=True)
 
+    def _expand_related_sections(self, docs: List[Dict], limit: int) -> List[Dict]:
+        """Add sibling chunks from the same numbered section group.
+
+        A broad question often matches the introductory subsection (for example
+        4.1) but not the practical example in 4.2.  Section-group expansion
+        preserves that relationship without hardcoding any subject matter.
+        """
+        groups = {
+            str(d.get("metadata", {}).get("section_group", ""))
+            for d in docs[:5]
+            if d.get("metadata", {}).get("section_group")
+        }
+        if not groups:
+            return docs
+
+        known = {d.get("id") for d in docs}
+        expanded = list(docs)
+        for group in groups:
+            try:
+                result = self.vector_store.collection.get(
+                    where={"section_group": group},
+                    include=["documents", "metadatas"],
+                )
+                rows = list(zip(
+                    result.get("ids", []),
+                    result.get("documents", []),
+                    result.get("metadatas", []),
+                ))
+                rows.sort(key=lambda row: (
+                    str(row[2].get("source_file", "")),
+                    int(row[2].get("doc_index", 0))
+                    if str(row[2].get("doc_index", 0)).isdigit() else 0,
+                ))
+                for chunk_id, content, metadata in rows:
+                    if chunk_id in known or not content:
+                        continue
+                    expanded.append({
+                        "id": chunk_id,
+                        "content": content,
+                        "metadata": metadata or {},
+                        "similarity_score": 0.35,
+                        "vector_score": 0.35,
+                        "related_section": True,
+                    })
+                    known.add(chunk_id)
+                    if len(expanded) >= limit:
+                        break
+            except Exception as e:
+                logger.debug("Section expansion failed for group %s: %s", group, e)
+        if len(expanded) > len(docs):
+            logger.info("Expanded retrieval with %d related section chunks", len(expanded) - len(docs))
+        return expanded
+
     def _rerank(self, query: str, docs: List[Dict]) -> List[Dict]:
         reranker = self._get_reranker()
         if not reranker or not docs:
@@ -438,6 +491,12 @@ class RetrievalPipeline:
         if not docs:
             return docs
 
+        # Cross-encoder scores are not calibrated like cosine similarity. A
+        # hard threshold here can discard a relevant sibling section merely
+        # because it describes an example rather than the definition.
+        if any(d.get("rerank_score") is not None for d in docs):
+            return docs
+
         scores = [d.get("similarity_score", 0) for d in docs]
         max_score = max(scores)
 
@@ -445,7 +504,11 @@ class RetrievalPipeline:
         # after cross-encoder re-ranking blends and normalises scores downward.
         # Hard floor is 0.15 (was 0.35) to permit relevant chunks with modest similarity.
         adaptive = max(config.SIMILARITY_THRESHOLD, max_score * 0.5)
-        filtered = [d for d in docs if d.get("similarity_score", 0) >= adaptive]
+        filtered = [
+            d for d in docs
+            if d.get("similarity_score", 0) >= adaptive
+            or d.get("related_section")
+        ]
 
         # Always keep at least 3 chunks if available and reasonably relevant
         if len(filtered) < 3 and len(docs) >= 3:
@@ -462,8 +525,9 @@ class RetrievalPipeline:
         for doc in docs:
             meta = doc.get("metadata", {})
             source = meta.get("source_file", "unknown")
+            section = meta.get("section_number") or meta.get("section_heading") or "unsectioned"
             page = int(meta.get("page", 0) if meta.get("page") is not None else 0)
-            groups[source].append((page, doc))
+            groups[f"{source}:{section}"].append((page, doc))
 
         merged: List[Dict] = []
         for source, page_docs in groups.items():
@@ -516,25 +580,32 @@ class RetrievalPipeline:
         }
 
     def _optimize_context(self, docs: List[Dict]) -> List[Dict]:
-        """Trim context to fit within token/char budget, keeping highest relevance."""
+        """Keep complete chunks within the context budget.
+
+        Partial chunks are worse than a visible omission because they can remove
+        the condition or conclusion from an example. The omission is logged with
+        chunk IDs so the budget can be tuned during development.
+        """
         max_chars = config.MAX_CONTEXT_CHARS
         total = 0
         optimized = []
+        omitted = []
         for doc in docs:
             content = doc.get("content", "")
             if not content.strip():
                 continue
             chunk_len = len(content)
             if total + chunk_len > max_chars:
-                remaining = max_chars - total
-                if remaining > 200:
-                    trimmed = dict(doc)
-                    trimmed["content"] = content[:remaining] + "…"
-                    trimmed["truncated"] = True
-                    optimized.append(trimmed)
-                break
+                omitted.append(doc.get("id", "unknown"))
+                continue
             optimized.append(doc)
             total += chunk_len
+        if omitted:
+            logger.warning(
+                "Context budget omitted %d complete chunks: %s",
+                len(omitted), omitted,
+            )
+        logger.info("Assembled context: %d chunks, %d characters", len(optimized), total)
         return optimized
 
     def retrieve(
@@ -593,6 +664,10 @@ class RetrievalPipeline:
         else:
             candidates = vector_docs or bm25_docs
 
+        # Bound the initial pool before expansion so related sibling sections
+        # have room to enter the candidate set.
+        candidates = self._expand_related_sections(candidates[:candidate_k], candidate_k)
+
         # Merge in reused session chunks (deduped)
         if reused:
             existing_ids = {d["id"] for d in candidates}
@@ -636,6 +711,22 @@ class RetrievalPipeline:
 
         candidates = self._optimize_context(candidates)
 
+        logger.info(
+            "RAG retrieval query=%r rewritten=%r chunks=%s",
+            query,
+            search_query,
+            [
+                {
+                    "id": d.get("id"),
+                    "score": d.get("similarity_score"),
+                    "source": d.get("metadata", {}).get("source_file"),
+                    "page": d.get("metadata", {}).get("page"),
+                    "section": d.get("metadata", {}).get("section_heading"),
+                }
+                for d in candidates
+            ],
+        )
+
         self._query_cache[cache_key] = (time.time(), candidates)
         logger.info(f"Retrieval pipeline returned {len(candidates)} chunks for query")
         return candidates
@@ -653,10 +744,21 @@ def build_context_string(docs: List[Dict[str, Any]]) -> str:
         source = meta.get("source_file", "unknown")
         page = meta.get("page", "?")
         page_label = f"Page {int(page) + 1}" if str(page).isdigit() else f"Page {page}"
+        section_number = meta.get("section_number", "")
+        section_heading = meta.get("section_heading", "")
+        section_label = " — ".join(p for p in (section_number, section_heading) if p)
         merged = doc.get("is_merged", False)
-        label = f"[Section {i} — {source}, {page_label}{'  (merged)' if merged else ''}]"
+        label = f"[Section {i} — {source}, {page_label}"
+        if section_label:
+            label += f", {section_label}"
+        if merged:
+            label += "  (merged)"
+        label += "]"
         parts.append(f"{label}\n{doc.get('content', '')}")
-    return "\n\n---\n\n".join(parts)
+    context = "\n\n---\n\n".join(parts)
+    if config.DEBUG_RAG:
+        logger.info("Final LLM context (%d chars):\n%s", len(context), context)
+    return context
 
 
 def format_sources(docs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -675,6 +777,10 @@ def format_sources(docs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             "rank": doc.get("rank", 0),
             "chunk_id": doc.get("id"),
             "chunk_index": meta.get("doc_index"),
+            "section_number": meta.get("section_number"),
+            "section_heading": meta.get("section_heading"),
+            "source_location": meta.get("source_location"),
+            "merged_chunk_ids": doc.get("merged_chunk_ids", []),
             "is_merged": doc.get("is_merged", False),
         })
     return sources

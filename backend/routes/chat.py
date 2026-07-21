@@ -58,6 +58,10 @@ async def chat(
                 rank=src["rank"],
                 chunk_id=src.get("chunk_id"),
                 chunk_index=src.get("chunk_index"),
+                section_number=src.get("section_number"),
+                section_heading=src.get("section_heading"),
+                source_location=src.get("source_location"),
+                merged_chunk_ids=src.get("merged_chunk_ids", []),
                 is_merged=src.get("is_merged", False),
             )
             for src in result["sources"]
